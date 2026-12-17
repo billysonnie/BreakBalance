@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BreakBalance | Break coverage simulator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f3;color:#142d32;font:16px/1.5 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:24px}.hero{background:#11343b;color:white;padding:26px;border-radius:20px}.eyebrow{font-size:.75rem;letter-spacing:.12em;text-transform:uppercase;color:#a9dfd4;font-weight:750}h1{font-size:clamp(2.4rem,7vw,4rem);line-height:1;margin:.25em 0}h2{margin:0 0 .4em}p{margin:.4em 0}.panel{background:white;border:1px solid #d5e2e1;border-radius:16px;padding:18px;margin-top:16px}.controls,.stats{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.controls label{font-weight:700}select,button{font:inherit;border-radius:8px;padding:8px 10px;border:1px solid #6c878a}button{background:#0b685c;color:white;font-weight:700;cursor:pointer}button.secondary{background:white;color:#0b685c}select:focus-visible,button:focus-visible{outline:3px solid #1b5eb3;outline-offset:3px}.stats>div{flex:1 1 155px;background:#e4f1ee;padding:12px;border-radius:10px}.stats strong{font-size:1.6rem;display:block}.muted{color:#435c61}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:8px;border-bottom:1px solid #d5e2e1}thead th{vertical-align:bottom}.gap{color:#a22d27;font-weight:750}.moved{color:#0b685c;font-weight:750}.bar{height:.35rem;background:#ad4639;border-radius:3px;display:block;margin-top:3px}.tag{display:inline-block;background:#e4f1ee;border-radius:99px;padding:3px 10px;font-size:.82rem;font-weight:700}footer{padding:16px 0;color:#435c61}@media(max-width:480px){main{padding:12px}.hero,.panel{padding:14px}th,td{font-size:.84rem;padding:6px}}
+</style>
+<main>
+<header class="hero"><div class="eyebrow">Workforce planning lab / 30-minute demo</div><h1>BreakBalance</h1><p>Move breaks around a demand spike without skipping anyone's break.</p><p>Fictional staffing and demand. No uploads or accounts.</p></header>
+<section class="panel" aria-label="Plan controls"><div class="controls"><label for="scenario">Demand scenario</label><select id="scenario"><option value="mid">Mid-window spike</option><option value="early">Early spike</option><option value="flat">Flat demand</option></select><button id="run" type="button">Find best break plan</button><button id="reset" type="button" class="secondary">Reset plan</button></div></section>
+<section class="panel" aria-labelledby="coverage"><h2 id="coverage">Coverage by interval</h2><div id="summary" class="stats" aria-live="polite"></div><p class="muted">One agent short for one interval = five agent-minutes of shortfall. Extra coverage in one interval does not offset a gap in another.</p><div class="tablewrap"><table><thead><tr><th scope="col">Start</th><th scope="col">Required</th><th scope="col">Original available</th><th scope="col">Current available</th><th scope="col">Current gap</th></tr></thead><tbody id="coverageRows"></tbody></table></div></section>
+<section class="panel" aria-labelledby="assignment"><h2 id="assignment">Break assignments</h2><p class="muted">Each agent takes one five-minute break. Moves must stay within that agent's allowed starts.</p><div class="tablewrap"><table><thead><tr><th scope="col">Agent</th><th scope="col">Allowed starts</th><th scope="col">Original</th><th scope="col">Current</th></tr></thead><tbody id="assignmentRows"></tbody></table></div></section>
+<footer>Exact search for this small demo: minimize total shortfall, then the worst single gap, then total minutes moved. This is not a production schedule or a break-policy checker.</footer>
+</main>
+<script src="solver.js"></script>
+<script>
+'use strict';
+const times = ['10:00','10:05','10:10','10:15','10:20','10:25'];
+const scheduled = [12,12,12,12,12,12];
+const demand = { mid:[9,10,12,12,10,9], early:[12,12,10,9,9,10], flat:[10,10,10,10,10,10] };
+const breaks = [[2,[0,1,2]], [2,[1,2,3]], [2,[2,3,4]], [3,[2,3,4]], [3,[3,4,5]], [3,[3,4,5]]].map(([original,allowed])=>({original,allowed}));
+const initial = breaks.map(b=>b.original);
+let slots = initial.slice();
+const get = id => document.getElementById(id);
+const required = () => demand[get('scenario').value];
+function row(values) {
+  const tr=document.createElement('tr');
+  values.forEach((v,i)=>{
+    const td=document.createElement(i===0?'th':'td');
+    if(i===0)td.scope='row';
+    td.textContent=v;
+    tr.append(td);
+  });
+  return tr;
+}
+function render() {
+  const orig=BreakBalance.evaluate(scheduled,required(),initial);
+  const plan=BreakBalance.evaluate(scheduled,required(),slots);
+  get('summary').replaceChildren();
+  [[orig.total*5,'Original shortfall (agent-min)'],[plan.total*5,'Current shortfall (agent-min)'],[slots.filter((s,i)=>s!==initial[i]).length,'Breaks moved']].forEach(([v,label])=>{
+    const card=document.createElement('div'); const number=document.createElement('strong'); number.textContent=v;
+    card.append(number,label); get('summary').append(card);
+  });
+  get('coverageRows').replaceChildren(...times.map((t,i)=>{
+    const r=row([t,required()[i],orig.available[i],plan.available[i],plan.gaps[i]]);
+    if (plan.gaps[i]) {
+      const cell=r.lastElementChild;
+      cell.className='gap'; const bar=document.createElement('span');bar.className='bar';bar.style.width=(plan.gaps[i]*12)+'px';cell.append(bar);
+    }
+    return r;
+  }));
+  get('assignmentRows').replaceChildren(...breaks.map((b,i)=>{
+    const r=row(['Agent '+String(i+1).padStart(2,'0'),b.allowed.map(s=>times[s]).join(', '),times[b.original],times[slots[i]]]);
+    if(slots[i]!==b.original){r.lastElementChild.className='moved';r.lastElementChild.append(' (moved)');}
+    return r;
+  }));
+}
+function reset(){slots=initial.slice();render();}
+get('run').addEventListener('click',()=>{const plan=BreakBalance.optimize(scheduled,required(),breaks);if(plan){slots=plan.slots;render();}});
+get('reset').addEventListener('click',reset);
+get('scenario').addEventListener('change',reset);
+render();
+</script>
+</html>
